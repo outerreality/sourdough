@@ -91,6 +91,11 @@ h2{font-family:var(--serif);font-size:30px;font-weight:650;margin:0 2px 14px;let
 .pill.run{border-color:var(--crust);color:var(--crust);box-shadow:0 0 0 3px var(--glow)}
 .pill.pause{color:var(--muted)}
 .pill.fin{border-color:var(--sage);color:var(--sage)}
+.pill.ring{border-color:var(--hot);background:var(--hot);color:#1d0c05;animation:pulse 1s infinite}
+.clockbtn{display:block;width:100%;text-align:left;border-radius:12px}
+.ringing .clockbtn .big{animation:blink 1s steps(2,start) infinite}
+@keyframes blink{50%{opacity:.35}}
+.stoptag{display:inline-block;margin-top:8px;padding:6px 12px;border-radius:999px;background:var(--hot);color:#1d0c05;font-size:13px;font-weight:600}
 .pill:disabled{opacity:.4;cursor:default}
 .mini{font-size:12px;color:var(--dim);font-weight:600;padding:2px 4px}
 
@@ -141,6 +146,7 @@ const CHECK='<svg viewBox="0 0 24 24" fill="none" stroke="#14100d" stroke-width=
 const PLAY='<svg viewBox="0 0 24 24"><path d="M7 4.5v15l13-7.5z"/></svg>';
 const PAUSE='<svg viewBox="0 0 24 24"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>';
 const LOCK='<svg viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0110 0v3h1.5v11h-13V10zm2.5 0h5V7a2.5 2.5 0 00-5 0z"/></svg>';
+const BELL='<svg viewBox="0 0 24 24"><path d="M12 2a6 6 0 00-6 6v4.5L4 16v1h16v-1l-2-3.5V8a6 6 0 00-6-6zm-2.5 17a2.5 2.5 0 005 0z"/></svg>';
 const MIN=60000;
 
 /* Bulk plan: four 30-min folds, a 60-min stretch to fold 5, then a final 60 min with a heads-up at 30. */
@@ -187,9 +193,9 @@ const DAYS=[
 ];
 
 const KEY='sourdough.v2';
-const fresh=()=>({tab:'d1',checks:{},timers:{},bulk:{start:null,folds:[],alerts:{}}});
+const fresh=()=>({tab:'d1',checks:{},timers:{},bulk:{start:null,folds:[],alerts:{}},rings:{}});
 let S=load();
-function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.checks){const f=fresh();return Object.assign(f,s,{bulk:Object.assign(f.bulk,s.bulk||{})});}}catch(e){}return fresh();}
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&s.checks){const f=fresh();return Object.assign(f,s,{bulk:Object.assign(f.bulk,s.bulk||{}),rings:s.rings||{}});}}catch(e){}return fresh();}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
 
 const pad=n=>String(n).padStart(2,'0');
@@ -250,7 +256,7 @@ function item(i){
  const icon=locked?LOCK:st==='run'?PAUSE:st==='fin'?'':PLAY;
  return `<div class="item timer ${done}">
   <button class="box" data-act="check" data-id="${i.id}" aria-label="Done">${CHECK}</button>${body}
-  <div class="pills"><button class="pill ${st}" ${locked?'disabled':''} data-act="timer" data-id="${i.id}" data-min="${i.timer}">${icon}<span data-tick="t:${i.id}:${i.timer}">${st==='fin'?'Done':fmt(tLeft(i.id,i.timer))}</span></button>
+  <div class="pills">${S.rings['t:'+i.id]?`<button class="pill ring" data-act="silence" data-key="t:${i.id}">${BELL}<span>Stop</span></button>`:`<button class="pill ${st}" ${locked?'disabled':''} data-act="timer" data-id="${i.id}" data-min="${i.timer}">${icon}<span data-tick="t:${i.id}:${i.timer}">${st==='fin'?'Done':fmt(tLeft(i.id,i.timer))}</span></button>`}
   ${st!=='idle'&&!i.noreset?`<button class="mini" data-act="treset" data-id="${i.id}">Reset</button>`:''}</div></div>`;
 }
 function bulkCard(){
@@ -268,9 +274,13 @@ function bulkCard(){
   if(k===I.n)return `<i class="now"><b data-bar style="width:${Math.min(100,(1-I.left/I.len)*100)}%"></b></i>`;
   return '<i></i>';}).join('');
  const btn=I.last?'':`<button class="bigbtn" data-act="fold">Folded · Start ${STAGES[I.n+1]} Min</button>`;
- return `<div class="card bulk ${cls}" data-bulk>
+ const ringing=!!S.rings.b;
+ return `<div class="card bulk ${cls} ${ringing?'ringing':''}" data-bulk>
+  <button class="clockbtn" ${ringing?'data-act="silence" data-key="b"':'tabindex="-1"'}>
   <div class="lbl stage">${label}</div>
   <div class="big" data-tick="bulk">${I.state==='done'?'0:00':I.state==='fold'?'+'+fmt(-I.left):fmt(I.left)}</div>
+  ${ringing?'<span class="stoptag">Tap Clock To Stop Alarm</span>':''}
+  </button>
   <div class="sub">${sub}</div>
   <div class="segs">${segs}</div>
   <div class="seglbl"><span>Folds Every 30 Min</span><span>Fold 5</span><span>Finish</span></div>
@@ -285,16 +295,16 @@ function bulkCard(){
 let lastBulkState=null;
 function tick(){
  const now=Date.now();let changed=false;
- for(const id in S.timers){const t=S.timers[id];if(t.end&&!t.done&&t.end<=now){t.done=true;t.end=null;S.checks[id]=true;changed=true;alarm('Timer Done');}}
+ for(const id in S.timers){const t=S.timers[id];if(t.end&&!t.done&&t.end<=now){t.done=true;t.end=null;S.checks[id]=true;changed=true;S.rings['t:'+id]=1;alarm('Timer Done');}}
  const I=bulkInfo(now);
  if(I.state!=='idle'){
   const key=I.n+':'+I.state, a=S.bulk.alerts;
-  if(I.state==='fold'&&!a[key]){a[key]=1;changed=true;alarm(`Time For Fold ${I.n+1}`);}
-  if(I.state==='check'&&!a[key]){a[key]=1;changed=true;alarm('30 Min Left · Check The Dough');}
-  if(I.state==='done'&&!a[key]){a[key]=1;changed=true;alarm('Bulk Done');}
+  if(I.state==='fold'&&!a[key]){a[key]=1;S.rings.b=1;changed=true;alarm(`Time For Fold ${I.n+1}`);}
+  if(I.state==='check'&&!a[key]){a[key]=1;S.rings.b=1;changed=true;alarm('30 Min Left · Check The Dough');}
+  if(I.state==='done'&&!a[key]){a[key]=1;S.rings.b=1;changed=true;alarm('Bulk Done');}
  }
  if(I.state!==lastBulkState){lastBulkState=I.state;changed=true;}
- if(changed){save();render();return;}
+ if(changed){save();render();syncRing();return;}
  document.querySelectorAll('[data-tick]').forEach(el=>{
   const k=el.dataset.tick;
   if(k==='bulk')el.textContent=I.state==='fold'?'+'+fmt(-I.left):fmt(I.left);
@@ -309,10 +319,27 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden){tick();up
 /* ---------- Alerts ---------- */
 let actx;
 function unlock(){try{actx=actx||new (window.AudioContext||window.webkitAudioContext)();if(actx.state==='suspended')actx.resume();}catch(e){}}
-function alarm(msg){
- toast(msg);
- try{navigator.vibrate&&navigator.vibrate([350,150,350,150,350]);}catch(e){}
- try{if(!actx)return;[0,.35,.7].forEach(o=>{const g=actx.createGain(),v=actx.createOscillator();v.type='sine';v.frequency.value=880;g.gain.setValueAtTime(0,actx.currentTime+o);g.gain.linearRampToValueAtTime(.35,actx.currentTime+o+.02);g.gain.exponentialRampToValueAtTime(.001,actx.currentTime+o+.3);v.connect(g).connect(actx.destination);v.start(actx.currentTime+o);v.stop(actx.currentTime+o+.32);});}catch(e){}
+/* Alarm: repeats every 1.8 s until stopped. Square-wave beeps near 2.4 kHz are the loudest a phone speaker plays. */
+function alarm(msg){toast(msg);syncRing();}
+let ringT=null;
+function ringing(){return Object.keys(S.rings).length>0;}
+function syncRing(){
+ if(ringing()&&!ringT){ringPulse();ringT=setInterval(ringPulse,1800);}
+ else if(!ringing()&&ringT){clearInterval(ringT);ringT=null;try{navigator.vibrate&&navigator.vibrate(0);}catch(e){}}
+}
+function ringPulse(){
+ try{navigator.vibrate&&navigator.vibrate([700,250,700]);}catch(e){}
+ try{
+  if(!actx)return; if(actx.state==='suspended')actx.resume();
+  const t0=actx.currentTime+.02;
+  for(let k=0;k<4;k++){
+   const o=t0+k*.2, g=actx.createGain(), v=actx.createOscillator();
+   v.type='square'; v.frequency.value=k%2?2900:2400;
+   g.gain.setValueAtTime(0,o); g.gain.linearRampToValueAtTime(.95,o+.005);
+   g.gain.setValueAtTime(.95,o+.12); g.gain.linearRampToValueAtTime(0,o+.13);
+   v.connect(g).connect(actx.destination); v.start(o); v.stop(o+.14);
+  }
+ }catch(e){}
 }
 let tt;function toast(m){const el=document.getElementById('toast');el.textContent=m;el.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>el.classList.remove('show'),3500);}
 
@@ -342,17 +369,18 @@ document.addEventListener('click',e=>{
    else if(st==='run')S.timers[id]={left:S.timers[id].end-Date.now()};
    else if(st==='pause')S.timers[id]={end:Date.now()+S.timers[id].left};
    break;}
-  case 'treset':delete S.timers[id];S.checks[id]=false;break;
+  case 'treset':delete S.timers[id];delete S.rings['t:'+id];S.checks[id]=false;break;
+  case 'silence':delete S.rings[el.dataset.key];break;
   case 'bulkstart':S.bulk.start=Date.now();S.checks.d2e=true;break;
-  case 'fold':if(S.bulk.folds.length<FOLDS)S.bulk.folds.push(Date.now());break;
-  case 'unfold':{const n=S.bulk.folds.pop();const a2=S.bulk.alerts;Object.keys(a2).forEach(k=>{if(+k.split(':')[0]>=S.bulk.folds.length)delete a2[k];});break;}
-  case 'bulkreset':if(!armBulk){armBulk=true;clearTimeout(armT);armT=setTimeout(()=>{armBulk=false;render();},3000);}else{armBulk=false;S.bulk=fresh().bulk;}break;
+  case 'fold':if(S.bulk.folds.length<FOLDS)S.bulk.folds.push(Date.now());delete S.rings.b;break;
+  case 'unfold':{delete S.rings.b;const n=S.bulk.folds.pop();const a2=S.bulk.alerts;Object.keys(a2).forEach(k=>{if(+k.split(':')[0]>=S.bulk.folds.length)delete a2[k];});break;}
+  case 'bulkreset':if(!armBulk){armBulk=true;clearTimeout(armT);armT=setTimeout(()=>{armBulk=false;render();},3000);}else{armBulk=false;S.bulk=fresh().bulk;delete S.rings.b;}break;
   case 'reset':if(!armReset){armReset=true;clearTimeout(armT);armT=setTimeout(()=>{armReset=false;render();},3000);}else{armReset=false;S=fresh();window.scrollTo({top:0});toast('Ready For A New Loaf');}break;
  }
- save();render();
+ save();render();syncRing();
 });
 
-render();
+render();syncRing();
 if('serviceWorker' in navigator)window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}));
 </script>
 </body>
